@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "phishing-analyzer"
+version = "1.0.0"
+description = "Parse .eml files, verify SPF/DKIM/DMARC, extract IOCs and score phishing risk"
+readme = "README.md"
+requires-python = ">=3.8"
+license = {text = "MIT"}
+authors = [{name = "Mohamed Abualsaud"}]
+dependencies = []
+
+[project.scripts]
+phishing-analyzer = "phishing_analyzer.cli:main"
+
+[tool.setuptools]
+packages = ["phishing_analyzer"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
