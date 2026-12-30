@@ -39,6 +39,7 @@ def build_parser():
     parser = argparse.ArgumentParser(
         prog="phishing-analyzer",
         description="Parse an .eml file, verify SPF/DKIM/DMARC, extract IOCs and score the phishing risk.",
+        epilog='Mohamed Abu Al-Saud Izzat - Telegram @A_Y_TR - © 2026 Mohamed Abu Al-Saud Izzat. All rights reserved.',
     )
     parser.add_argument("--version", action="version", version="phishing-analyzer " + __version__)
     commands = parser.add_subparsers(dest="command", required=True)

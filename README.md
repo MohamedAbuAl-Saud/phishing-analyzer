@@ -184,3 +184,12 @@ This tool is for defensive analysis of email you are authorized to inspect. It p
 ## License
 
 MIT, see [LICENSE](LICENSE).
+
+## Author
+
+Mohamed Abu Al-Saud Izzat
+Telegram: @A_Y_TR
+
+## Copyright
+
+© 2026 Mohamed Abu Al-Saud Izzat. All rights reserved.
