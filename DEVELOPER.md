@@ -1,54 +1,52 @@
-# دليل المطوّر — phishing-analyzer
+# Developer guide
 
-الملف ده ليك انت بس. بيشرح كل ملف في المشروع بالبلدي، عشان لو حبيت تعدّل قاعدة أو تضيف نوع تحليل جديد تعرف تبدأ منين.
+How phishing-analyzer works, file by file, and how to add a rule or an indicator type.
 
-## الفكرة كلها في سطر
+## Flow
 
-بتدي البرنامج ملف إيميل خام (`.eml`). هو بيفكك الملف لأجزاء (هيدرز، بودي، مرفقات)، يسأل DNS عن سجلات الدومين، يستخرج كل المؤشرات اللي جوه الرسالة، وبعدين يطبّق ١٧ قاعدة كل واحدة ليها وزن، ويطلع سكور من ١٠٠ وحكم (LOW / MEDIUM / HIGH / CRITICAL).
+You point the tool at a raw `.eml`. It parses the message into headers, bodies and attachments, queries DNS for the sender domain's records, extracts every indicator, then applies seventeen weighted rules and produces a score out of 100 with a verdict.
 
-## الملفات
+## Files
 
 ### `phishing_analyzer/eml_parser.py`
-ده أول مرحلة. بيستخدم مكتبة `email` اللي جوه بايثون عشان يفكك الرسالة. بيطلع:
-- `from` و`reply_to` و`return_path` و`to` كأزواج (اسم + إيميل) عشان نقدر نقارن الدومينات بعد كده.
-- سلسلة `Received` — كل هوب بيتسجل معاه الـIP والهوست، ودي اللي بتوريك الرسالة جت منين فعلاً.
-- البودي نص وHTML، ولينكات `<a>` والفورمز من الـHTML عن طريق `HTMLParser` مخصص.
-- المرفقات: الاسم والنوع والحجم وهاش SHA-256.
 
-`LinkExtractor` هو الـ parser بتاع الـHTML. بيلتقط لينك + النص الظاهر بتاعه، وده اللي بيخلينا نكتشف إن النص مكتوب `paypal.com` واللينك بيروح مكان تاني.
+Uses the standard `email` library. It returns sender, reply-to and return-path as name and address pairs, the `Received` chain with each hop's IP and host, the plain text and HTML bodies, the links and forms found in the HTML, and attachment metadata with a SHA-256 hash. `LinkExtractor` is the HTML parser that keeps the visible link text next to the destination, which is what makes the anchor mismatch rule possible.
 
 ### `phishing_analyzer/dns_resolver.py`
-مش بيستخدم DNS عادي، بيستخدم DNS over HTTPS (Cloudflare وGoogle). السبب إن كتير من السيرفرات بتحجب UDP 53، لكن HTTPS شغال. فيه كاش جوه الكلاس عشان مانسألش عن نفس الدومين مرتين، ولو أول مزود فشل بيجرب اللي بعده.
+
+DNS over HTTPS against Cloudflare and Google, because plain UDP 53 is blocked on many networks. Results are cached per process and the second provider is tried when the first fails.
 
 ### `phishing_analyzer/auth_checks.py`
-بيقيس تلات حاجات: SPF وDKIM وDMARC.
-- من الهيدرز: بيقرأ `Authentication-Results` و`Received-SPF` ويستخرج الحكم اللي السيرفر المستقبِل سجله.
-- من الـDNS: بيجيب سجل SPF بتاع الدومين، وسجل `_dmarc` وسياسة `p=`، ولو انت بعت `--selector` بيجيب مفتاح DKIM كمان.
-النتيجة بتطلع بشكل موحّد: `pass` / `fail` / `none` / `unknown` مع مصدر كل حكم.
+
+Reads `Authentication-Results` and `Received-SPF` for the SPF, DKIM and DMARC verdicts the receiving server recorded, then looks up the domain's SPF record, its `_dmarc` policy and, when a selector is given, the DKIM public key. Every result is normalised to `pass`, `fail`, `none` or `unknown` with its source.
 
 ### `phishing_analyzer/ioc.py`
-بيستخرج المؤشرات. قبل ما يبدأ بيعمل "تفكيك" للنص المموّه: `hxxp` بترجع `http`، و`[.]` بترجع نقطة، و`[at]` بترجع `@` — لأن المهاجمين بيكتبوا كده عشان يعدّوا على الفلاتر. بعد كده بيطلع اللينكات، الدومينات، الإيميلات، الـIPs العامة بس (الخاصة زي 192.168 و127 بتتشال لأنها مش مؤشر حقيقي)، والهاشات MD5/SHA1/SHA256.
+
+Refangs the text first (`hxxp`, `[.]`, `[at]`) because that is how phishing kits evade filters, then extracts URLs, domains, public IP addresses, email addresses and MD5/SHA-1/SHA-256 hashes. Private and loopback addresses are dropped because they are not real indicators.
 
 ### `phishing_analyzer/scoring.py`
-ده المخ بتاع التقييم. كل قاعدة ليها `id` ثابت ووزن وseverity في جدول `WEIGHTS`. الدالة `evaluate` بتشوف الرسالة والمؤشرات ونتايج المصادقة، وكل قاعدة بتتحقق بتضيف finding بنقطها. المجموع بيتقص عند ١٠٠، والدرجة بتتحول لحكم عبر `verdict_for`.
-من القواعد المهمة: `lookalike_brand` بتقارن اسم الدومين بأسماء براندات مشهورة بمسافة Levenshtein (تعديل أو تعديلين = typosquat)، و`anchor-text-mismatch` بتقارن نص اللينك بالدومين اللي اللينك بيروح له فعلاً.
+
+The rule table lives in `WEIGHTS`: every rule has a stable id, a weight and a severity. `evaluate` walks the message, the indicators and the authentication results, adds a finding for each rule that fires, caps the total at 100, and maps the score to a verdict band. `lookalike_brand` compares the registrable label of each domain with known brands using Levenshtein distance.
 
 ### `phishing_analyzer/report.py`
-بيحوّل كل ده لتقرير. JSON كامل لأي أداة تانية، وMarkdown فيه جدول خطورة مرتب بالنقط، جدول بيانات الرسالة، جدول المصادقة، وقوايم المؤشرات.
+
+Builds the JSON report and the Markdown report: risk table ordered by points, message table, authentication table, and indicator lists.
 
 ### `phishing_analyzer/cli.py`
-بيوصل كل حاجة ببعض. أمر `analyze` لملف واحد، وأمر `batch` لفولدر كامل. بيطبع ملخص قصير في الشاشة (سكور + القواعد اللي اشتغلت) وبيكتب التقارير لو انت طلبت.
+
+`analyze` for one file and `batch` for a directory. It prints a short console summary (score and the rules that fired) and writes the reports when asked.
 
 ### `tests/`
-فيها رسالتين حقيقيتين في `fixtures`: واحدة تصيّد واضحة (دومين شبه PayPal، SPF فاشل، مرفق exe، فورم بيبعت لسيرفر تاني) وواحدة شرعية من GitHub. الاختبارات بتتأكد إن الأولى بتطلع CRITICAL والتانية بتطلع LOW، وإن كل قاعدة بتشتغل لوحدها. في اختبارات بتستبدل الـDNS بريزولفر مزيف عشان الاختبار يبقى سريع ومستقر من غير نت.
 
-## إزاي تضيف قاعدة جديدة
+Two real sample messages in `fixtures`: an obvious phishing sample (lookalike domain, failed SPF, executable attachment, external form) and a legitimate GitHub notification. The tests assert the first scores critical and the second scores low, cover each module, and use a fake resolver so DNS never runs during tests.
 
-1. ضيف الـ id والوزن والـseverity في `WEIGHTS` جوه `scoring.py`.
-2. اكتب الشرط جوه `evaluate` واعمل `add(findings, "your-id", ...)`.
-3. ضيف اختبار في `tests/test_scoring.py` يبني الحالة ويتأكد إن القاعدة طلعت.
-4. لو عايزها تظهر في الـREADME، ضيفها في جدول القواعد.
+## Adding a rule
 
-## إزاي تضيف نوع مؤشر جديد
+1. Add the id, weight and severity to `WEIGHTS` in `scoring.py`.
+2. Write the condition inside `evaluate` and call `add(findings, "your-id", ...)`.
+3. Add a test in `tests/test_scoring.py` that builds the case.
+4. Add the rule to the table in the README.
 
-افتح `ioc.py`، ضيف الـ regex في أول الملف، وضيفه في القاموس اللي بيرجع في آخر `extract` مع العدّاد بتاعه. أي حاجة تانية في التقرير هتاخده لوحدها.
+## Adding an indicator type
+
+Open `ioc.py`, add the regex at the top, then include it in the dictionary returned by `extract` with its count. The report picks it up automatically.
